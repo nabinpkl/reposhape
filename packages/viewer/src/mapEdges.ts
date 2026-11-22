@@ -164,6 +164,12 @@ export interface EdgeIndex {
    * away, kept because the hover exemption is the one reader that wants it.
    */
   touching: Map<string, { other: string; out: boolean }[]>;
+  /**
+   * The root and every wrapper the package rule descended through: circles
+   * that contain packages rather than being one. A route never bends toward
+   * them. See `controls`.
+   */
+  wrappers: Set<string>;
 }
 
 /**
@@ -174,9 +180,14 @@ export interface EdgeIndex {
  * single package and no crossings at all, which is true of the path strings and
  * false about the repo.
  */
-function packageDepth(root: MapCircle): { depth: number; packages: Packages } {
+function packageDepth(root: MapCircle): {
+  depth: number;
+  packages: Packages;
+  wrappers: Set<string>;
+} {
   let node = root;
   let depth = 0;
+  const wrappers = new Set([root.path]);
   while (node.children.length > 0) {
     const wrapper = node.children.find(
       (child) => child.children.length > 0 && child.files >= node.files * WRAPPER_SHARE,
@@ -184,10 +195,15 @@ function packageDepth(root: MapCircle): { depth: number; packages: Packages } {
     if (!wrapper) break;
     node = wrapper;
     depth += 1;
+    wrappers.add(node.path);
   }
   // The packages ARE the children of wherever the descent stopped, so there is
   // nothing to count separately.
-  return { depth: depth + 1, packages: { count: node.children.length, inside: node.path } };
+  return {
+    depth: depth + 1,
+    packages: { count: node.children.length, inside: node.path },
+    wrappers,
+  };
 }
 
 function packageOf(path: string, depth: number): string {
@@ -210,7 +226,7 @@ export function buildEdgeIndex(root: MapCircle, shape: Shape): EdgeIndex {
   };
   walk(root, []);
 
-  const { depth, packages } = packageDepth(root);
+  const { depth, packages, wrappers } = packageDepth(root);
   const edges: EdgeIndex["edges"] = [];
   const touching: EdgeIndex["touching"] = new Map();
   let crossings = 0;
@@ -233,7 +249,7 @@ export function buildEdgeIndex(root: MapCircle, shape: Shape): EdgeIndex {
     if (crossing) crossings += 1;
     edges.push({ source: edge.source, target: edge.target, ink: from[0]!.ink, crossing });
   }
-  return { chains, crossings, edges, packages, touching };
+  return { chains, crossings, edges, packages, touching, wrappers };
 }
 
 /**
@@ -255,8 +271,19 @@ function anchor(chain: MapCircle[], k: number): MapCircle {
   return found;
 }
 
-/** Control points: the folder circles the edge passes through, up then down. */
-function controls(from: MapCircle[], to: MapCircle[]): MapCircle[] {
+/**
+ * Control points: the folder circles the edge passes through, up then down.
+ *
+ * The root and the wrappers are left out of the middle. They hold packages
+ * rather than being one, so their centres say nothing about where an edge goes,
+ * and they can sit far from both ends: on firecrawl, `examples/` lies right of
+ * `apps/python-sdk` while the root and `apps/` centres lie left of both, so
+ * every `examples` import of the SDK ran out to the middle of the map and back
+ * along the same line, and read as a stub ending in empty ground. An end is
+ * kept even when it is a wrapper, because at a far zoom that is the dot on
+ * screen.
+ */
+function controls(from: MapCircle[], to: MapCircle[], wrappers: Set<string>): MapCircle[] {
   const ancestors = new Set(to.map((node) => node.path));
   const head: MapCircle[] = [];
   for (const node of from) {
@@ -270,7 +297,9 @@ function controls(from: MapCircle[], to: MapCircle[]): MapCircle[] {
     tail.push(node);
   }
   tail.reverse();
-  return [...head, ...tail];
+  const route = [...head, ...tail];
+  const last = route.length - 1;
+  return route.filter((node, i) => i === 0 || i === last || !wrappers.has(node.path));
 }
 
 /**
@@ -329,7 +358,7 @@ export function buildStrands(index: EdgeIndex, k: number): Strand[] {
   const strands: Strand[] = [];
   for (const bundle of bundles.values()) {
     const path = new Path2D();
-    spline(path, straighten(controls(bundle.from, bundle.to)));
+    spline(path, straighten(controls(bundle.from, bundle.to, index.wrappers)));
     const a = bundle.from[0]!;
     const b = bundle.to[0]!;
     strands.push({
@@ -420,7 +449,7 @@ export function buildFocus(index: EdgeIndex, circle: MapCircle, k: number): Focu
   const strands: FocusStrand[] = [];
   for (const bundle of bundles.values()) {
     const path = new Path2D();
-    const traced = spline(path, straighten(controls(bundle.from, bundle.to)));
+    const traced = spline(path, straighten(controls(bundle.from, bundle.to, index.wrappers)));
     const flow: Flow = bundle.out && bundle.into ? "both" : bundle.out ? "out" : "in";
     // The head goes at the IMPORTER, which is the end the code arrives at. The
     // curve runs subject-side first, so that is the near end for what the
