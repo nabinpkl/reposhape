@@ -40,7 +40,9 @@ const GraphCanvas = dynamic(
 /**
  * `?repo=<cache key>` is how the terminal hands over: `reposhape up` analyses the repo
  * you ran it in and prints a URL carrying that key, so the browser opens on the
- * graph rather than on a picker with one entry.
+ * graph rather than on a picker with one entry. A server that lists exactly one
+ * repo opens it without the key, so the key is still the terminal hand-over but
+ * no longer the only way onto the graph.
  *
  * Read through `useSyncExternalStore` because this component is server-rendered
  * and `window` does not exist for that pass. The server snapshot is null and the
@@ -105,7 +107,13 @@ export function Workspace() {
   // A repo picked in this session wins over the one the URL arrived with, and
   // the picker writes its choice back to the URL, so the two never disagree for
   // longer than the click.
-  const analysisKey = pickedKey === undefined ? requestedRepo : pickedKey;
+  // A first visit with no `?repo=` and nothing picked opens the only repo the
+  // server lists. It is derived rather than set in an effect, so forgetting
+  // (which sets `pickedKey` to null) can never reopen it.
+  const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
+  const onlyRepo = repos.data?.length === 1 ? repos.data[0] : null;
+  const analysisKey =
+    pickedKey === undefined ? (requestedRepo ?? onlyRepo?.key ?? null) : pickedKey;
 
   // The shape is the query key, so a filter change is a fetch plus a fresh
   // partition, and going back to a previous filter is a cache hit.
@@ -171,6 +179,14 @@ export function Workspace() {
     },
     [analysisKey, clearView, clearDimmed, onPickRepo],
   );
+
+  // The auto-opened repo writes its key to the address as a pick would. This
+  // only touches the address bar, an external system, and sets no state.
+  useEffect(() => {
+    if (pickedKey === undefined && requestedRepo === null && onlyRepo) {
+      writeUrl(onlyRepo.key);
+    }
+  }, [pickedKey, requestedRepo, onlyRepo, writeUrl]);
 
   const onOpenFile = useCallback(
     (path: string, key: string) => setOpenFile({ key, path }),
