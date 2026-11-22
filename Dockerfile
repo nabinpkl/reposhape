@@ -90,8 +90,11 @@ LABEL org.opencontainers.image.title="reposhape" \
 
 # git, which a slim Python image does not carry and this one cannot run without:
 # scanning lists a repo's files with `git ls-files`, and `reposhape clone` is how the
-# operator puts a curated repo on the volume.
+# operator puts a curated repo on the volume. The upgrade takes Debian's security
+# fixes released since the pinned base image was built (container scanning lists
+# what remains).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

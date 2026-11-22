@@ -282,6 +282,80 @@ def test_the_read_only_server_says_so_and_names_no_host_paths(public: TestClient
     }
 
 
+def test_the_read_only_server_names_a_repo_without_its_host_path(
+    client: TestClient, origin_repo: Path, sample_repo: Path, isolated_clones: Path
+):
+    """Cloned from a URL, by its place under the clone root; cloned from a
+    `file://` path or analysed in place, by its folder alone."""
+    import shutil
+
+    from_url = isolated_clones / "gitlab.com" / "group" / "sub" / "project"
+    shutil.copytree(sample_repo, from_url)
+    from_file = client.post("/api/clone", json={"url": f"file://{origin_repo}"}).json()["path"]
+    for path in (str(from_url), from_file, str(sample_repo)):
+        assert client.post("/api/analyze", json={"repo_path": path}).status_code == 200
+    public = TestClient(create_app(read_only=True))
+
+    rows = public.get("/api/repos").json()
+    assert sorted(row["repo_path"] for row in rows) == sorted(
+        ["gitlab.com/group/sub/project", Path(from_file).name, sample_repo.name]
+    )
+    for row in rows:
+        analysis = public.get(f"/api/analysis/{row['key']}").json()
+        assert analysis["repo_path"] == row["repo_path"]
+    answers = [public.get("/api/repos").text]
+    answers += [public.get(f"/api/analysis/{row['key']}").text for row in rows]
+    for host_path in {
+        isolated_clones,
+        isolated_clones.resolve(),
+        sample_repo,
+        sample_repo.resolve(),
+    }:
+        assert all(str(host_path) not in answer for answer in answers), host_path
+
+
+def test_the_operator_server_still_names_the_host_path(client: TestClient, analysed: str):
+    row = client.get("/api/repos").json()[0]
+    assert Path(row["repo_path"]).is_absolute()
+    assert client.get(f"/api/analysis/{analysed}").json()["repo_path"] == row["repo_path"]
+
+
+def test_the_read_only_server_serves_no_api_docs(public: TestClient, client: TestClient):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert public.get(path).status_code == 404, path
+        assert client.get(path).status_code == 200, path
+
+
+def test_a_file_unreadable_after_analysis_does_not_name_its_path(
+    public: TestClient, analysed: str, sample_repo: Path
+):
+    (sample_repo / "web" / "src" / "main.ts").unlink()
+    (sample_repo / "web" / "src" / "main.ts").mkdir()
+    response = public.get(f"/api/file/{analysed}", params={"path": "web/src/main.ts"})
+    assert response.status_code == 410
+    assert str(sample_repo) not in response.text
+
+
+def test_the_personal_server_takes_any_number_of_exclude_values(client: TestClient, analysed: str):
+    from reposhape.api import MAX_FILTER_VALUES
+
+    many = [f"none/{n}" for n in range(MAX_FILTER_VALUES + 1)]
+    assert client.get(f"/api/graph/{analysed}", params={"exclude": many}).status_code == 200
+
+
+def test_the_number_of_exclude_values_is_capped(public: TestClient, analysed: str):
+    from reposhape.api import MAX_FILTER_VALUES
+
+    allowed = [f"none/{n}" for n in range(MAX_FILTER_VALUES)]
+    assert public.get(f"/api/graph/{analysed}", params={"exclude": allowed}).status_code == 200
+    over = [*allowed, "none/more"]
+    assert public.get(f"/api/graph/{analysed}", params={"exclude": over}).status_code == 422
+    extensions = [f"x{n}" for n in range(MAX_FILTER_VALUES + 1)]
+    assert (
+        public.get(f"/api/graph/{analysed}", params={"exclude_ext": extensions}).status_code == 422
+    )
+
+
 def test_every_response_carries_the_security_headers(client: TestClient):
     response = client.get("/api/health")
     assert response.headers["x-content-type-options"] == "nosniff"

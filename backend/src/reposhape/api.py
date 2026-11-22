@@ -110,6 +110,23 @@ def _require(key: str) -> Analysis:
     return analysis
 
 
+def _public_path(repo_path: str) -> str:
+    """How the read-only server names a repo: by its place under the clone root
+    (`github.com/owner/repo`, which its URL already says), never by where that is
+    on the host. The page uses `repo_path` as an identity and a label, and both
+    survive this. A `file://` clone sits under `local/` followed by its origin's
+    own host path, so it, like a repo analysed from anywhere else, is named by
+    its folder alone.
+    """
+    path = Path(repo_path)
+    root = cloning.clone_root()
+    if path.is_relative_to(root):
+        relative = path.relative_to(root)
+        if relative.parts and relative.parts[0] != "local":
+            return relative.as_posix()
+    return path.name
+
+
 def _summary_of(analysis: Analysis) -> RepoSummary:
     return RepoSummary(
         key=cache.repo_key(analysis.repo_path),
@@ -147,9 +164,12 @@ def health(request: Request) -> Health:
 
 
 @reads.get("/api/repos")
-def list_repos() -> list[RepoSummary]:
+def list_repos(request: Request) -> list[RepoSummary]:
     """Cached analyses, newest first, one per repo. The repo picker's read path."""
-    return cache.summaries()
+    rows = cache.summaries()
+    if request.app.state.read_only:
+        return [row.model_copy(update={"repo_path": _public_path(row.repo_path)}) for row in rows]
+    return rows
 
 
 @operator.delete("/api/repos/{key}")
@@ -249,9 +269,13 @@ def run_analysis(request: AnalyzeRequest) -> AnalyzeResponse:
 
 
 @reads.get("/api/analysis/{key}")
-def get_analysis(key: str) -> Analysis:
-    """The whole artifact, exactly as the CLI wrote it."""
-    return _require(key)
+def get_analysis(key: str, request: Request) -> Analysis:
+    """The whole artifact, exactly as the CLI wrote it, except that the read-only
+    server names the repo as `/api/repos` does."""
+    analysis = _require(key)
+    if request.app.state.read_only:
+        return analysis.model_copy(update={"repo_path": _public_path(analysis.repo_path)})
+    return analysis
 
 
 @reads.get("/api/paths/{key}")
@@ -264,15 +288,31 @@ def get_paths(key: str) -> RepoPaths:
     )
 
 
+# At most this many `exclude` and `exclude_ext` values each, on the read-only
+# server. Every distinct set is a new partition, the dearest thing a server
+# computes, and each value is checked against every file; a visitor must not be
+# able to send thousands. The page sends one value per unchecked folder or file,
+# so this caps a visitor at 256 separate unchecks per graph. The personal
+# server has no cap: its only caller is its owner.
+MAX_FILTER_VALUES = 256
+
+
 @reads.get("/api/graph/{key}")
 def get_graph(
     key: str,
+    request: Request,
     exclude: list[str] = Query(default=[]),  # noqa: B008 - FastAPI's parameter idiom
     include_tests: bool = False,
     include_type_only: bool = True,
     exclude_ext: list[str] = Query(default=[]),  # noqa: B008 - FastAPI's parameter idiom
 ) -> GraphView:
     """Filter first, then cluster. Excluding a path re-partitions the rest."""
+    capped = request.app.state.read_only
+    if capped and (len(exclude) > MAX_FILTER_VALUES or len(exclude_ext) > MAX_FILTER_VALUES):
+        raise HTTPException(
+            status_code=422,
+            detail=f"at most {MAX_FILTER_VALUES} exclude and exclude_ext values each",
+        )
     return _view(
         key,
         cache.version_of(key),
@@ -368,7 +408,10 @@ def get_file(key: str, path: str) -> FileContents:
     try:
         raw = absolute.read_bytes()
     except OSError as error:
-        raise HTTPException(status_code=410, detail=f"unreadable on disk: {error}") from error
+        # A fixed message: the OS error names the file's absolute path on the host.
+        raise HTTPException(
+            status_code=410, detail="listed in the analysis but unreadable on disk now"
+        ) from error
 
     truncated = len(raw) > settings.max_file_view_bytes
     text = raw[: settings.max_file_view_bytes].decode("utf-8", errors="replace")
@@ -465,7 +508,15 @@ def create_app(*, read_only: bool) -> FastAPI:
     route, so read-only is a property of which routes exist, and the tests can
     build both apps in one process.
     """
-    app = FastAPI(title="reposhape", version=importlib.metadata.version("reposhape"))
+    # A read-only server serves no API docs: they are of no use to a visitor, and
+    # the schema carries internal docstrings. `app.openapi()` still builds it.
+    app = FastAPI(
+        title="reposhape",
+        version=importlib.metadata.version("reposhape"),
+        docs_url=None if read_only else "/docs",
+        redoc_url=None if read_only else "/redoc",
+        openapi_url=None if read_only else "/openapi.json",
+    )
     app.state.read_only = read_only
     # Taken once, at start: the build this process is running, which is what
     # `reposhape up` compares with its own to tell a stale server (daemon.py).

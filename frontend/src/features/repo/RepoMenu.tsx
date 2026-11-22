@@ -220,7 +220,6 @@ function Row({
         type="button"
         data-pick
         aria-current={current ? "true" : undefined}
-        title={repo.repo_path}
         onClick={onPick}
         className={cn(
           "flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-[12px]",
