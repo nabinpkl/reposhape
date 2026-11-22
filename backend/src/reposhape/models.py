@@ -257,7 +257,8 @@ class Health(BaseModel):
     `read_only` true is the public deployment: the routes that act on the host
     are not registered, so the page hides the controls that would call them.
     The two roots, the pid and the build are stated only when it is not: they
-    describe the host, and a visitor has no use for them.
+    describe the host, and a visitor has no use for them. `commit` is stated
+    either way: it names code anyone can read, not the host.
     """
 
     status: Literal["ok"]
@@ -279,6 +280,11 @@ class Health(BaseModel):
         default=None,
         description="The code and page this server started with. `reposhape up` replaces a server "
         "whose build is not its own.",
+    )
+    commit: str | None = Field(
+        default=None,
+        description="The git commit the release image was built from. None outside a release "
+        "image. A deployment check compares it with the commit it expects.",
     )
 
 

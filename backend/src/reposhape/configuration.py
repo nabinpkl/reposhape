@@ -120,6 +120,19 @@ class Settings(BaseSettings):
     # the browser. The UI reports the truncation rather than hiding it.
     max_file_view_bytes: int = 400_000
 
+    # The git commit the running image was built from, set by the release
+    # image's build (Dockerfile). Unset in a checkout or a wheel, where no build
+    # step knows it. A deployment check compares it with the commit it expects
+    # before checking anything else, so it never checks an older build.
+    source_commit: str | None = None
+
+    @field_validator("source_commit", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        # The Dockerfile sets it from a build argument, which is empty when a
+        # build passes none; empty means the build did not say.
+        return value or None
+
     @field_validator("allowed_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value: object) -> object:

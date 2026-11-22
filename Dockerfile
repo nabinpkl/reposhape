@@ -100,7 +100,10 @@ RUN apt-get update \
 
 # The two roots are the two named volumes compose mounts (ADR-0007: a clone is
 # data, not cache). Set here so the image cannot start pointed anywhere else.
+# The source commit, also in the label above, is what /api/health reports, so a
+# check from outside can tell which build answered.
 ENV PATH=/app/.venv/bin:$PATH \
+    REPOSHAPE_SOURCE_COMMIT=${SOURCE_COMMIT} \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     REPOSHAPE_CACHE_ROOT=/data/cache \

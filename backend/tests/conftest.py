@@ -40,6 +40,12 @@ def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def no_source_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test ever reads the commit a shell or an image set in REPOSHAPE_SOURCE_COMMIT."""
+    monkeypatch.setattr(settings, "source_commit", None)
+
+
+@pytest.fixture(autouse=True)
 def test_client_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """TestClient sends `Host: testserver`; the API admits it like any configured name."""
     monkeypatch.setattr(settings, "allowed_hosts", [*settings.allowed_hosts, "testserver"])

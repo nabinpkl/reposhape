@@ -105,6 +105,7 @@ export interface Health {
   clone_root: string | null;
   pid: number | null;
   build: string | null;
+  commit: string | null;
 }
 
 export interface ImportEdge {

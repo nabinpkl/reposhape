@@ -152,7 +152,7 @@ def health(request: Request) -> Health:
     neither: they are paths on the host, and nothing a visitor can do uses them.
     """
     if request.app.state.read_only:
-        return Health(status="ok", read_only=True)
+        return Health(status="ok", read_only=True, commit=settings.source_commit)
     return Health(
         status="ok",
         read_only=False,
@@ -160,6 +160,7 @@ def health(request: Request) -> Health:
         clone_root=str(cloning.clone_root()),
         pid=os.getpid(),
         build=request.app.state.build,
+        commit=settings.source_commit,
     )
 
 

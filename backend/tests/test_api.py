@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from reposhape import web_bundle
 from reposhape.api import create_app
+from reposhape.configuration import Settings, settings
 
 
 @pytest.fixture
@@ -279,6 +280,7 @@ def test_the_read_only_server_says_so_and_names_no_host_paths(public: TestClient
         "clone_root": None,
         "pid": None,
         "build": None,
+        "commit": None,
     }
 
 
@@ -354,6 +356,22 @@ def test_the_number_of_exclude_values_is_capped(public: TestClient, analysed: st
     assert (
         public.get(f"/api/graph/{analysed}", params={"exclude_ext": extensions}).status_code == 422
     )
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_health_names_the_commit_the_image_was_built_from(
+    read_only: bool, monkeypatch: pytest.MonkeyPatch
+):
+    """Both servers say it: a deployment check reads it from the public one."""
+    monkeypatch.setattr(settings, "source_commit", "2dfd20164ef409ee101453683c507799e67d1e33")
+    body = TestClient(create_app(read_only=read_only)).get("/api/health").json()
+    assert body["commit"] == "2dfd20164ef409ee101453683c507799e67d1e33"
+
+
+@pytest.mark.parametrize("given", ["", None])
+def test_an_empty_source_commit_is_unset(given: str | None):
+    """A build with no SOURCE_COMMIT argument sets the variable to empty."""
+    assert Settings(source_commit=given).source_commit is None
 
 
 def test_every_response_carries_the_security_headers(client: TestClient):
