@@ -18,14 +18,37 @@ from reposhape.models import (
     Analysis,
     AnalysisStats,
     FileNode,
+    OtherFileNode,
     UnresolvedImport,
 )
 from reposhape.parsing import parse_imports
 from reposhape.resolution import PythonResolver, TypescriptResolver
 from reposhape.runtime_links import FileLinks, link, load_rules, scan_file
-from reposhape.scanning import scan
+from reposhape.scanning import BINARY_SNIFF_BYTES, looks_binary, scan
 
 ProgressCallback = Callable[[str, int, int], None]
+
+# Read in pieces this large to count a big text file's lines, so a 40 MB
+# lockfile never sits in memory whole.
+LINE_COUNT_CHUNK = 1 << 20
+
+
+def _text_lines(absolute: Path) -> int | None:
+    """Lines in a text file, counted the way source files are; None for binary.
+
+    Raises OSError for a file that cannot be read, which the caller handles as
+    it does for source.
+    """
+    with absolute.open("rb") as handle:
+        head = handle.read(BINARY_SNIFF_BYTES)
+        if looks_binary(head):
+            return None
+        if not head:
+            return 0
+        newlines = head.count(b"\n")
+        while chunk := handle.read(LINE_COUNT_CHUNK):
+            newlines += chunk.count(b"\n")
+    return newlines + 1
 
 
 def _noop_progress(stage: str, done: int, total: int) -> None:
@@ -119,6 +142,20 @@ def analyze(
             progress("parsing", index, total)
 
     progress("parsing", total, total)
+
+    others: list[OtherFileNode] = []
+    for other in scanned.others:
+        try:
+            other_lines = _text_lines(root / other.path)
+        except OSError:
+            skipped += 1
+            continue
+        others.append(
+            OtherFileNode(
+                path=other.path, is_test=other.is_test, bytes=other.size, lines=other_lines
+            )
+        )
+
     progress("resolving", total, total)
 
     edges = collapse_edges(pairs)
@@ -138,6 +175,7 @@ def analyze(
         dirty=scanned.dirty,
         generated_at=datetime.now(UTC),
         files=files,
+        other_files=others,
         edges=edges,
         unresolved=unresolved,
         external=dict(sorted(external.items(), key=lambda item: -item[1])),

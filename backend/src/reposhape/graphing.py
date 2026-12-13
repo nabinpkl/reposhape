@@ -27,6 +27,7 @@ from reposhape.models import (
     GraphNode,
     GraphView,
     ImportEdge,
+    OtherGraphFile,
     ViewStats,
 )
 
@@ -171,13 +172,20 @@ def build_view(
     excluded_extensions: frozenset[str] = frozenset(),
 ) -> GraphView:
     """Filter, then partition, then describe."""
-    keep = {
-        node.path: node
-        for node in analysis.files
-        if (include_tests or not node.is_test)
-        and not path_is_excluded(node.path, excluded)
-        and extension_of(node.path) not in excluded_extensions
-    }
+
+    def kept(path: str, is_test: bool) -> bool:
+        return (
+            (include_tests or not is_test)
+            and not path_is_excluded(path, excluded)
+            and extension_of(path) not in excluded_extensions
+        )
+
+    keep = {node.path: node for node in analysis.files if kept(node.path, node.is_test)}
+    other_files = [
+        OtherGraphFile(path=other.path, lines=other.lines)
+        for other in analysis.other_files
+        if kept(other.path, other.is_test)
+    ]
 
     edges = [
         edge
@@ -232,6 +240,7 @@ def build_view(
         edges=edges,
         clusters=clusters,
         links=links,
+        other_files=other_files,
         stats=ViewStats(
             visible_files=len(nodes),
             total_files=len(analysis.files),

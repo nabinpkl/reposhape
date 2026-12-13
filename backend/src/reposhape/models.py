@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 # ignored is no reason to re-analyse. A change whose code needs data older
 # artifacts lack must make them fail validation, a new required field, and
 # then they are re-analysed rather than migrated (cache.read).
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Colour-blind-safe categorical ramp, carried over from the tool being replaced
 # so a familiar graph keeps familiar colours. Here rather than in graphing
@@ -75,6 +75,22 @@ class FileNode(BaseModel):
     is_test: bool
     lines: int
     bytes: int
+
+
+class OtherFileNode(BaseModel):
+    """A repo file that is not parsed: docs, configs, assets, lockfiles.
+
+    Never part of the import graph. Recorded because the folder views are a
+    picture of what each folder holds, and a folder of markdown and images is
+    not empty.
+    """
+
+    path: str
+    is_test: bool
+    bytes: int
+    lines: int | None = Field(
+        description="Null for a binary file, where a newline count measures nothing."
+    )
 
 
 class ImportEdge(BaseModel):
@@ -172,6 +188,10 @@ class Analysis(BaseModel):
     dirty: bool = False
     generated_at: datetime
     files: list[FileNode]
+    other_files: list[OtherFileNode] = Field(
+        description="Every file in scope that is not source. Required, so an artifact "
+        "written before it existed fails validation and is re-analysed (schema 6)."
+    )
     edges: list[ImportEdge]
     unresolved: list[UnresolvedImport]
     external: dict[str, int] = Field(
@@ -215,6 +235,13 @@ class GraphNode(BaseModel):
     lines: int
 
 
+class OtherGraphFile(BaseModel):
+    """A non-source file the filter kept. Drawn by the folder views only."""
+
+    path: str
+    lines: int | None
+
+
 class ViewStats(BaseModel):
     visible_files: int
     total_files: int
@@ -233,6 +260,10 @@ class GraphView(BaseModel):
     clusters: list[Cluster]
     links: list[RuntimeLink] = Field(
         description="Runtime links whose ends are both visible. Not part of the partition."
+    )
+    other_files: list[OtherGraphFile] = Field(
+        description="Non-source files the same filter kept. Not graph nodes: the folder "
+        "views draw them, the import graph does not."
     )
     stats: ViewStats
 
@@ -339,7 +370,7 @@ class GraphifyPageStatus(BaseModel):
 
 
 class RepoPaths(BaseModel):
-    """Every source path in the analysis, whatever the current filter.
+    """Every path in the analysis, source or not, whatever the current filter.
 
     The path filter is a statement about the repository, not about the graph
     currently on screen. Built from the filtered view instead, a folder vanishes
@@ -386,5 +417,6 @@ class FileContents(BaseModel):
     language: Language | None
     lines: int
     bytes: int
+    binary: bool = Field(description="True when the file is not text; `text` is then empty.")
     truncated: bool
     text: str

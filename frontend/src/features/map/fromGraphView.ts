@@ -10,14 +10,27 @@ import type { GraphView } from "@/generated/contracts";
  * bucket, which is an absence of community rather than a community, so it
  * gets no group. The size floor is seventy lines: below that a short module
  * is a speck beside a three-thousand-line one.
+ *
+ * `everyFile` adds the files that are not source (docs, configs, assets),
+ * for the views that picture what a folder holds rather than what imports
+ * what. They are in no cluster, so drawn neutral; a binary has no line count
+ * and is drawn at the floor.
  */
-export function fromGraphView(view: GraphView): FolderData {
+export function fromGraphView(view: GraphView, { everyFile }: { everyFile: boolean }): FolderData {
+  const source = view.nodes.map((node) => ({
+    path: node.path,
+    size: node.lines,
+    group: node.in_degree + node.out_degree === 0 ? null : String(node.cluster),
+  }));
+  const others = everyFile
+    ? view.other_files.map((other) => ({
+        path: other.path,
+        size: other.lines ?? undefined,
+        group: null,
+      }))
+    : [];
   return {
-    files: view.nodes.map((node) => ({
-      path: node.path,
-      size: node.lines,
-      group: node.in_degree + node.out_degree === 0 ? null : String(node.cluster),
-    })),
+    files: [...source, ...others],
     groups: view.clusters.map((cluster) => ({
       id: String(cluster.id),
       label: cluster.label,

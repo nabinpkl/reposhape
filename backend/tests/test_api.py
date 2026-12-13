@@ -74,8 +74,40 @@ def test_file_contents_are_read_now_not_embedded(
 
 def test_a_path_outside_the_analysis_is_refused(client: TestClient, analysed: str):
     """Membership in the analysis is the traversal guard."""
-    for path in ("../../../etc/passwd", "/etc/passwd", "web/src/main.css"):
+    for path in ("../../../etc/passwd", "/etc/passwd", "web/src/missing.ts"):
         assert client.get(f"/api/file/{analysed}", params={"path": path}).status_code == 404
+
+
+def test_the_folder_views_get_every_file_the_filter_keeps(client: TestClient, analysed: str):
+    """Non-source files ride beside the graph, filtered by the same rules, never in it."""
+    url = f"/api/graph/{analysed}"
+    whole = client.get(url).json()
+    assert {other["path"] for other in whole["other_files"]} == {
+        "web/src/main.css",
+        "web/tsconfig.json",
+    }
+    assert all(node["path"] != "web/src/main.css" for node in whole["nodes"])
+
+    def others(**params: list[str]) -> set[str]:
+        return {other["path"] for other in client.get(url, params=params).json()["other_files"]}
+
+    assert others(exclude=["web/src"]) == {"web/tsconfig.json"}
+    assert others(exclude_ext=["json"]) == {"web/src/main.css"}
+    assert "web/src/main.css" in client.get(f"/api/paths/{analysed}").json()["paths"]
+
+
+def test_a_non_source_file_opens_and_a_binary_one_says_so(client: TestClient, sample_repo: Path):
+    (sample_repo / "web" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+    key = client.post("/api/analyze", json={"repo_path": str(sample_repo)}).json()["key"]
+
+    css = client.get(f"/api/file/{key}", params={"path": "web/src/main.css"}).json()
+    assert css["binary"] is False
+    assert "margin" in css["text"]
+    logo = client.get(f"/api/file/{key}", params={"path": "web/logo.png"}).json()
+    assert logo["binary"] is True
+    assert logo["text"] == ""
+    assert client.get(f"/api/links/{key}", params={"path": "web/logo.png"}).json() == []
+    assert client.get(f"/api/license/{key}", params={"path": "web/logo.png"}).status_code == 200
 
 
 def test_an_unknown_key_is_a_404(client: TestClient):
@@ -425,13 +457,17 @@ def test_a_symlink_out_of_the_repo_is_never_scanned(
     client: TestClient, sample_repo: Path, tmp_path: Path
 ):
     """git lists a committed symlink like any file, and git checks it out as a link."""
-    (sample_repo / "service" / "leak.py").symlink_to(_host_secret(tmp_path))
+    secret = _host_secret(tmp_path)
+    # Source and not: every file is scanned now, so both kinds are planted.
+    (sample_repo / "service" / "leak.py").symlink_to(secret)
+    (sample_repo / "service" / "leak.md").symlink_to(secret)
     subprocess.run(["git", "init", "-q", str(sample_repo)], check=True)
     key = client.post("/api/analyze", json={"repo_path": str(sample_repo)}).json()["key"]
-    assert "service/leak.py" not in client.get(f"/api/paths/{key}").json()["paths"]
-    response = client.get(f"/api/file/{key}", params={"path": "service/leak.py"})
-    assert response.status_code == 404
-    assert "HOST-SECRET" not in response.text
+    for leak in ("service/leak.py", "service/leak.md"):
+        assert leak not in client.get(f"/api/paths/{key}").json()["paths"]
+        response = client.get(f"/api/file/{key}", params={"path": leak})
+        assert response.status_code == 404
+        assert "HOST-SECRET" not in response.text
 
 
 def test_a_symlink_a_pull_added_after_the_analysis_is_refused_when_read(

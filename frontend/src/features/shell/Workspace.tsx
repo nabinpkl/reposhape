@@ -359,15 +359,19 @@ function StatsFooter({
   view,
   edges,
 }: {
-  view: { stats: { visible_files: number; total_files: number; visible_edges: number; clusters: number } };
+  view: {
+    stats: { visible_files: number; total_files: number; visible_edges: number; clusters: number };
+    other_files: readonly unknown[];
+  };
   edges: LinkSummary | null;
 }) {
   const { stats } = view;
   return (
     <div className="shrink-0 border-t border-line px-3 py-2 text-[10.5px] tabular-nums text-faint">
       <p>
-        {stats.visible_files.toLocaleString()} of {stats.total_files.toLocaleString()} files ·{" "}
-        {stats.visible_edges.toLocaleString()} edges · {stats.clusters} clusters
+        {stats.visible_files.toLocaleString()} of {stats.total_files.toLocaleString()} source files ·{" "}
+        {view.other_files.length.toLocaleString()} others · {stats.visible_edges.toLocaleString()} edges ·{" "}
+        {stats.clusters} clusters
       </p>
       {edges ? (
         <p className="mt-0.5">

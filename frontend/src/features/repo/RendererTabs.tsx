@@ -11,8 +11,9 @@ import { cn } from "@/lib/class-names";
  * One row, grouped by what the data is, so the group says it once and each tab
  * only has to say how it is drawn. Files and their imports are this tool's own
  * extraction; `import-graph` lays them out by force, and the three folder tabs
- * pack the same files into their folders, differing in what a dot's area means
- * and in whether the imports that leave a package are drawn over them. Symbols
+ * pack files into their folders. `folders` and `folders-size` draw every file
+ * a folder holds, docs and assets too, because neither is about imports;
+ * `folders-imports` draws the source files the imports run between. Symbols
  * are graphify's: `symbol-graph` frames graphify's own page verbatim, because
  * symbol-level extraction is a non-goal here (PRD.md).
  *
@@ -72,7 +73,7 @@ export function RendererTabs({
           id="folders"
           active={renderer}
           onPick={onRenderer}
-          title="Folders as nested circles, one dot per file."
+          title="Folders as nested circles, one dot per file, source or not."
         >
           folders
         </Tab>
@@ -80,7 +81,7 @@ export function RendererTabs({
           id="folders-size"
           active={renderer}
           onPick={onRenderer}
-          title="Dot area is the file's line count."
+          title="Dot area is the file's line count. A binary file gets the smallest dot."
         >
           folders · size
         </Tab>
@@ -88,7 +89,7 @@ export function RendererTabs({
           id="folders-imports"
           active={renderer}
           onPick={onRenderer}
-          title="Imports that leave their package, drawn over the folders."
+          title="Source files only, with the imports that leave their package drawn over the folders."
         >
           folders · imports
         </Tab>

@@ -1,5 +1,6 @@
 """End to end: a repo on disk becomes the artifact the server reads."""
 
+import subprocess
 from pathlib import Path
 
 from reposhape import cache
@@ -15,12 +16,50 @@ def test_analysis_of_a_mixed_repo(sample_repo: Path):
     assert "service/app.py" in paths
     # A .css file is imported but is not a code node.
     assert "web/src/main.css" not in paths
+    assert "web/src/main.css" in {other.path for other in result.other_files}
 
     edges = {(edge.source, edge.target) for edge in result.edges}
     assert ("web/src/main.ts", "web/src/lib/helper.ts") in edges
     assert ("web/src/main.ts", "web/src/shape.ts") in edges
     assert ("service/app.py", "service/util.py") in edges
     assert ("web/src/main.test.ts", "web/src/main.ts") in edges
+
+
+def test_every_other_file_is_recorded_with_lines_or_as_binary(sample_repo: Path):
+    """The folder views draw what a folder holds, not only what imports."""
+    (sample_repo / "docs").mkdir()
+    (sample_repo / "docs" / "guide.md").write_text("# Guide\n\nTwo\nthree\n")
+    (sample_repo / "docs" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+    (sample_repo / "docs" / "empty.txt").write_text("")
+    others = {other.path: other for other in analyze(sample_repo).other_files}
+    assert others["docs/guide.md"].lines == 5
+    assert others["docs/guide.md"].bytes == len("# Guide\n\nTwo\nthree\n")
+    assert others["docs/logo.png"].lines is None
+    assert others["docs/empty.txt"].lines == 0
+    assert others["web/tsconfig.json"].is_test is False
+
+
+def test_a_submodule_is_not_a_file(sample_repo: Path):
+    """git lists a submodule as one entry, and on disk that entry is a directory."""
+    subprocess.run(["git", "init", "-q", str(sample_repo)], check=True)
+    (sample_repo / "vendor" / "lib").mkdir(parents=True)
+    (sample_repo / "vendor" / "lib" / "README.md").write_text("inside the submodule\n")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(sample_repo),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{'1' * 40},vendor/lib",
+        ],
+        check=True,
+    )
+    result = analyze(sample_repo)
+    others = {other.path for other in result.other_files}
+    assert "vendor/lib" not in others
+    assert "vendor/lib/README.md" not in others
 
 
 def test_packages_assets_and_failures_are_three_different_things(sample_repo: Path):

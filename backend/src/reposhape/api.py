@@ -36,7 +36,6 @@ from reposhape.graphing import build_view
 from reposhape.models import (
     Analysis,
     FileContents,
-    FileNode,
     FolderListing,
     GraphifyPageStatus,
     GraphView,
@@ -46,7 +45,7 @@ from reposhape.models import (
     RepoSummary,
     RuntimeLink,
 )
-from reposhape.scanning import inside_repo, language_of
+from reposhape.scanning import inside_repo, language_of, looks_binary
 
 # Two routers, and which one a route goes on is the whole public/personal
 # split. `reads` answers from the cache and from files already in an analysed
@@ -283,9 +282,10 @@ def get_analysis(key: str, request: Request) -> Analysis:
 def get_paths(key: str) -> RepoPaths:
     """The full path list, for the filter tree. Independent of any filter."""
     analysis = _require(key)
+    every = [*analysis.files, *analysis.other_files]
     return RepoPaths(
-        paths=[node.path for node in analysis.files],
-        test_paths=[node.path for node in analysis.files if node.is_test],
+        paths=sorted(entry.path for entry in every),
+        test_paths=sorted(entry.path for entry in every if entry.is_test),
     )
 
 
@@ -397,9 +397,7 @@ def get_file(key: str, path: str) -> FileContents:
     file under a known path. So it must also still resolve inside the repo.
     """
     analysis = _require(key)
-    known: dict[str, FileNode] = {node.path: node for node in analysis.files}
-    node = known.get(path)
-    if node is None:
+    if path not in _known_paths(analysis):
         raise HTTPException(status_code=404, detail=f"{path!r} is not in this analysis")
 
     root = Path(analysis.repo_path)
@@ -414,6 +412,18 @@ def get_file(key: str, path: str) -> FileContents:
             status_code=410, detail="listed in the analysis but unreadable on disk now"
         ) from error
 
+    if looks_binary(raw):
+        # An image or a font decoded as UTF-8 is a screen of replacement
+        # characters; the pane says what it is instead.
+        return FileContents(
+            path=path,
+            language=None,
+            lines=0,
+            bytes=len(raw),
+            binary=True,
+            truncated=False,
+            text="",
+        )
     truncated = len(raw) > settings.max_file_view_bytes
     text = raw[: settings.max_file_view_bytes].decode("utf-8", errors="replace")
     return FileContents(
@@ -421,9 +431,15 @@ def get_file(key: str, path: str) -> FileContents:
         language=language_of(path),
         lines=raw.count(b"\n") + 1 if raw else 0,
         bytes=len(raw),
+        binary=False,
         truncated=truncated,
         text=text,
     )
+
+
+def _known_paths(analysis: Analysis) -> set[str]:
+    """Every file the analysis listed, source or not: what a route may read."""
+    return {node.path for node in analysis.files} | {other.path for other in analysis.other_files}
 
 
 @reads.get("/api/links/{key}")
@@ -438,7 +454,7 @@ def get_links(key: str, path: str, include_tests: bool = False) -> list[RuntimeL
     """
     analysis = _require(key)
     tests = {node.path for node in analysis.files if node.is_test}
-    if path not in {node.path for node in analysis.files}:
+    if path not in _known_paths(analysis):
         raise HTTPException(status_code=404, detail=f"{path!r} is not in this analysis")
     return [
         link
@@ -458,7 +474,7 @@ def get_license(key: str, path: str | None = None) -> RepoLicense:
     that permits it has to be reachable from wherever that code is.
     """
     analysis = _require(key)
-    if path is not None and path not in {node.path for node in analysis.files}:
+    if path is not None and path not in _known_paths(analysis):
         raise HTTPException(status_code=404, detail=f"{path!r} is not in this analysis")
     return licensing.find(Path(analysis.repo_path), path)
 

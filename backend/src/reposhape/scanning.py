@@ -1,4 +1,4 @@
-"""Finding the source files in a repo, and deciding what each one is.
+"""Finding every file in a repo, and deciding which ones are source.
 
 `git ls-files` is preferred over walking: it applies .gitignore for free, it
 never descends into node_modules, and the same git call gives us the commit sha
@@ -8,6 +8,7 @@ that keys the cache. The walk is the fallback for a non-git directory.
 from __future__ import annotations
 
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,16 @@ def is_test_path(relative_path: str) -> bool:
     return bool(TEST_FILE_RE.search(relative_path))
 
 
+# How much of a file is read to decide it is binary: git's own rule, a NUL byte
+# in the first 8,000 bytes, which text in any common encoding but UTF-16 lacks.
+BINARY_SNIFF_BYTES = 8000
+
+
+def looks_binary(head: bytes) -> bool:
+    """True when the start of a file says it is not text."""
+    return b"\0" in head[:BINARY_SNIFF_BYTES]
+
+
 def language_of(relative_path: str) -> Language | None:
     suffix = Path(relative_path).suffix
     return EXTENSION_LANGUAGE.get(suffix)
@@ -103,12 +114,26 @@ class SourceFile:
 
 
 @dataclass(frozen=True, slots=True)
+class OtherFile:
+    """A file in scope that is not parsed: docs, configs, assets, lockfiles.
+
+    Never a node in the import graph, but part of what a folder holds, so the
+    folder views draw it.
+    """
+
+    path: str
+    is_test: bool
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class RepoScan:
     root: Path
     name: str
     git_sha: str | None
     dirty: bool
     files: list[SourceFile]
+    others: list[OtherFile]
     considered: int
 
 
@@ -169,7 +194,7 @@ def _walked_paths(root: Path) -> list[str]:
 
 
 def scan(root: Path) -> RepoScan:
-    """List the repo's own source files, with .gitignore and scope applied."""
+    """List the repo's own files, with .gitignore and scope applied, source apart."""
     root = root.expanduser().resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root}")
@@ -181,10 +206,8 @@ def scan(root: Path) -> RepoScan:
 
     ignore_spec = _load_ignore_spec(root)
     files: list[SourceFile] = []
+    others: list[OtherFile] = []
     for relative in candidates:
-        language = language_of(relative)
-        if language is None:
-            continue
         if ignore_spec is not None and ignore_spec.match_file(relative):
             continue
         absolute = root / relative
@@ -193,10 +216,18 @@ def scan(root: Path) -> RepoScan:
             # listing names it, so it is refused here.
             continue
         try:
-            size = absolute.stat().st_size
+            status = absolute.stat()
         except OSError:
             # Listed by git but gone from disk, or unreadable. Skipping is
             # correct; it has no content to contribute an edge.
+            continue
+        if not stat.S_ISREG(status.st_mode):
+            # A submodule, which git lists as one entry that is a directory.
+            continue
+        size = status.st_size
+        language = language_of(relative)
+        if language is None:
+            others.append(OtherFile(path=relative, is_test=is_test_path(relative), size=size))
             continue
         files.append(
             SourceFile(
@@ -208,6 +239,7 @@ def scan(root: Path) -> RepoScan:
         )
 
     files.sort(key=lambda f: f.path)
+    others.sort(key=lambda f: f.path)
 
     git_sha = None
     dirty = False
@@ -223,5 +255,6 @@ def scan(root: Path) -> RepoScan:
         git_sha=git_sha,
         dirty=dirty,
         files=files,
+        others=others,
         considered=len(candidates),
     )

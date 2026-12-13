@@ -36,7 +36,9 @@ export function RepoFolderMap({
   onDismiss?: () => void;
   onSummary?: (summary: LinkSummary | null) => void;
 }) {
-  const data = useMemo(() => fromGraphView(view), [view]);
+  // The imports tab is about imports, so it draws the files that have them;
+  // the other two picture each folder's whole contents.
+  const data = useMemo(() => fromGraphView(view, { everyFile: !edges }), [view, edges]);
   const focusedPath = useFilters((state) => state.focusedPath);
   const setFocus = useFilters((state) => state.setFocus);
   const search = useFilters((state) => state.search);

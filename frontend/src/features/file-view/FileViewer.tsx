@@ -86,7 +86,7 @@ export function FileViewer({
 
       {data ? (
         <div className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-1.5 text-[11px] text-faint">
-          <span>{data.lines.toLocaleString()} lines</span>
+          <span>{data.binary ? "binary" : `${data.lines.toLocaleString()} lines`}</span>
           <span>{(data.bytes / 1024).toFixed(1)} KB</span>
           {data.truncated ? (
             <span className="flex items-center gap-1 text-amber-400">
@@ -131,7 +131,11 @@ export function FileViewer({
         </button>
       </div>
 
-      {data ? <CodeBlock path={data.path} text={data.text} theme={resolvedTheme === "light" ? "light" : "dark"} /> : null}
+      {data?.binary ? (
+        <Placeholder>A binary file. Nothing here to read as text.</Placeholder>
+      ) : data ? (
+        <CodeBlock path={data.path} text={data.text} theme={resolvedTheme === "light" ? "light" : "dark"} />
+      ) : null}
       </ScrollPane>
     </>
   );

@@ -15,6 +15,7 @@ export interface Analysis {
   dirty: boolean;
   generated_at: string;
   files: FileNode[];
+  other_files: OtherFileNode[];
   edges: ImportEdge[];
   unresolved: UnresolvedImport[];
   external: Record<string, number>;
@@ -48,6 +49,7 @@ export interface FileContents {
   language: "typescript" | "javascript" | "vue" | "python" | null;
   lines: number;
   bytes: number;
+  binary: boolean;
   truncated: boolean;
   text: string;
 }
@@ -90,6 +92,7 @@ export interface GraphView {
   edges: ImportEdge[];
   clusters: Cluster[];
   links: RuntimeLink[];
+  other_files: OtherGraphFile[];
   stats: ViewStats;
 }
 
@@ -123,6 +126,18 @@ export interface LinkStats {
   generic_names: number;
   unresolved_modules: number;
   problems: string[];
+}
+
+export interface OtherFileNode {
+  path: string;
+  is_test: boolean;
+  bytes: number;
+  lines: number | null;
+}
+
+export interface OtherGraphFile {
+  path: string;
+  lines: number | null;
 }
 
 export interface RepoLicense {

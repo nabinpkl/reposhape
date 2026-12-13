@@ -84,6 +84,7 @@ def _analysis(files: list[tuple[str, bool]], edges: list[tuple[str, str]]) -> An
             FileNode(path=path, language="typescript", is_test=is_test, lines=1, bytes=1)
             for path, is_test in files
         ],
+        other_files=[],
         edges=collapse_edges([(source, target, False) for source, target in edges]),
         unresolved=[],
         stats=AnalysisStats(

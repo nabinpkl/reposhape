@@ -26,6 +26,7 @@ export function NodeInfo({
   }
 
   const node = view.nodes.find((candidate) => candidate.path === focusedPath);
+  const other = node ? undefined : view.other_files.find((candidate) => candidate.path === focusedPath);
   const colorOf = new Map(view.clusters.map((cluster) => [cluster.id, cluster.color]));
   const imports = view.edges.filter((edge) => edge.source === focusedPath);
   const importedBy = view.edges.filter((edge) => edge.target === focusedPath);
@@ -34,7 +35,11 @@ export function NodeInfo({
     <div className="px-3 pb-3">
       <p className="break-all text-[12px] font-medium text-fg">{focusedPath}</p>
       <p className="mt-0.5 text-[11px] text-faint">
-        {node ? `${node.lines.toLocaleString()} lines · ${node.language}` : "not in view"}
+        {node
+          ? `${node.lines.toLocaleString()} lines · ${node.language}`
+          : other
+            ? `${other.lines === null ? "binary" : `${other.lines.toLocaleString()} lines`} · not source, no imports read`
+            : "not in view"}
       </p>
 
       <button
