@@ -23,7 +23,9 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 
 function analysedAgo(generatedAt: string, now: number): string {
-  const seconds = (new Date(generatedAt).getTime() - now) / 1000;
+  // `now` is read when the menu opens, so an analysis that finishes while it
+  // is open is newer than it. That is "just now", never "in 2 minutes".
+  const seconds = Math.min(0, (new Date(generatedAt).getTime() - now) / 1000);
   for (const [unit, size] of UNITS) {
     if (Math.abs(seconds) >= size) return RELATIVE.format(Math.round(seconds / size), unit);
   }
@@ -117,6 +119,38 @@ export function RepoMenu({
     },
   });
 
+  // Every stale row still on disk, analysed again in one go. One at a time,
+  // through the same route a single click uses: an analysis is a request the
+  // server runs to completion, and ten at once would only queue behind each
+  // other while making the machine slower for whatever else it runs. A
+  // failure is listed and the rest carry on; each row flips as it finishes,
+  // and the repo on screen stays where it is.
+  const [bulk, setBulk] = useState<{
+    key: string;
+    name: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const reanalyseAll = useMutation({
+    mutationFn: async (targets: RepoSummary[]) => {
+      const failed: { name: string; message: string }[] = [];
+      for (const [index, repo] of targets.entries()) {
+        setBulk({ key: repo.key, name: nameOf(repo), done: index, total: targets.length });
+        try {
+          const response = await api.analyze(repo.repo_path);
+          queryClient.removeQueries({ predicate: (query) => query.queryKey[1] === response.key });
+        } catch (error) {
+          failed.push({ name: nameOf(repo), message: (error as Error).message });
+        }
+        await queryClient.invalidateQueries({ queryKey: ["repos"] });
+      }
+      setBulk(null);
+      return failed;
+    },
+  });
+  const busy = reanalyse.isPending || reanalyseAll.isPending;
+  const staleOnDisk = repos.filter((repo) => repo.stale && repo.exists);
+
   const pick = (repo: RepoSummary) => {
     if (repo.stale) {
       reanalyse.mutate(repo);
@@ -201,8 +235,11 @@ export function RepoMenu({
                 now={now}
                 armed={armed === repo.repo_path}
                 pending={forget.isPending && forget.variables === repo.key}
-                analysing={reanalyse.isPending && reanalyse.variables?.key === repo.key}
-                canReanalyse={canReanalyse && !reanalyse.isPending}
+                analysing={
+                  (reanalyse.isPending && reanalyse.variables?.key === repo.key) ||
+                  bulk?.key === repo.key
+                }
+                canReanalyse={canReanalyse && !busy}
                 onPick={() => pick(repo)}
                 onArm={() => setArmed(repo.repo_path)}
                 onDisarm={() => setArmed((path) => (path === repo.repo_path ? null : path))}
@@ -215,6 +252,42 @@ export function RepoMenu({
           ) : null}
           {reanalyse.error ? (
             <p className="px-2 py-1 text-[11px] text-danger">{(reanalyse.error as Error).message}</p>
+          ) : null}
+          {canReanalyse && (staleOnDisk.length > 0 || bulk || reanalyseAll.data?.length) ? (
+            <div className="mt-1 border-t border-line px-1 pt-1">
+              {bulk ? (
+                <p className="flex items-center gap-1.5 px-1 py-1.5 text-[11.5px] text-muted">
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                  <span className="truncate">
+                    Re-analysing {bulk.done + 1} of {bulk.total} · {bulk.name}
+                  </span>
+                </p>
+              ) : staleOnDisk.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => reanalyseAll.mutate(staleOnDisk)}
+                  title="Analyse every repo in an older format again, one after another. The repo on screen stays open."
+                  className={cn(
+                    "flex w-full items-center gap-1.5 rounded px-1 py-1.5 text-left text-[11.5px] text-accent",
+                    "outline-none transition-colors hover:bg-line focus-visible:bg-line active:bg-line-strong",
+                    "disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent",
+                  )}
+                >
+                  <RefreshCw className="size-3.5 shrink-0" />
+                  Re-analyse all {staleOnDisk.length} in an older format
+                </button>
+              ) : null}
+              {!bulk && reanalyseAll.data?.length ? (
+                <ul className="px-1 pb-1 text-[11px] text-danger">
+                  {reanalyseAll.data.map((failure) => (
+                    <li key={failure.name} className="break-words">
+                      {failure.name}: {failure.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           ) : null}
         </Popover.Content>
       </Popover.Portal>
