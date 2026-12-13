@@ -163,9 +163,10 @@ export interface RepoSummary {
   git_sha: string | null;
   dirty: boolean;
   generated_at: string;
-  files: number;
-  edges: number;
+  files: number | null;
+  edges: number | null;
   exists: boolean;
+  stale: boolean;
 }
 
 export interface RuntimeLink {

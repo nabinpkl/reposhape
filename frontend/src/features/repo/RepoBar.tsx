@@ -99,6 +99,7 @@ export function RepoBar({
           active={active}
           onPick={onPick}
           onForget={readOnly ? null : onForget}
+          canReanalyse={!readOnly}
         />
       </div>
 

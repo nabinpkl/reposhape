@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Loader2, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
@@ -48,6 +48,7 @@ export function RepoMenu({
   active,
   onPick,
   onForget,
+  canReanalyse,
 }: {
   rows: RepoSummary[] | undefined;
   active: RepoSummary | null;
@@ -58,6 +59,12 @@ export function RepoMenu({
    * carry no trash button.
    */
   onForget: ((removed: string[], next: RepoSummary | null) => void) | null;
+  /**
+   * True when a stale row can be analysed again from here. False on a
+   * read-only server, which has no route to analyse with, so a stale row
+   * there is listed but cannot be opened.
+   */
+  canReanalyse: boolean;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -97,7 +104,24 @@ export function RepoMenu({
     },
   });
 
+  // A stale row is an analysis this build cannot read. Picking it analyses
+  // the repo again, which replaces the file under the same key, and opens
+  // the result: one click, the same as picking any other row.
+  const reanalyse = useMutation({
+    mutationFn: (repo: RepoSummary) => api.analyze(repo.repo_path),
+    onSuccess: async (response) => {
+      await queryClient.invalidateQueries({ queryKey: ["repos"] });
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[1] === response.key });
+      onPick(response.summary);
+      setOpen(false);
+    },
+  });
+
   const pick = (repo: RepoSummary) => {
+    if (repo.stale) {
+      reanalyse.mutate(repo);
+      return;
+    }
     onPick(repo);
     setOpen(false);
   };
@@ -124,6 +148,7 @@ export function RepoMenu({
           setNow(Date.now());
           setArmed(null);
           forget.reset();
+          if (!reanalyse.isPending) reanalyse.reset();
         }
       }}
     >
@@ -176,6 +201,8 @@ export function RepoMenu({
                 now={now}
                 armed={armed === repo.repo_path}
                 pending={forget.isPending && forget.variables === repo.key}
+                analysing={reanalyse.isPending && reanalyse.variables?.key === repo.key}
+                canReanalyse={canReanalyse && !reanalyse.isPending}
                 onPick={() => pick(repo)}
                 onArm={() => setArmed(repo.repo_path)}
                 onDisarm={() => setArmed((path) => (path === repo.repo_path ? null : path))}
@@ -185,6 +212,9 @@ export function RepoMenu({
           </ul>
           {forget.error ? (
             <p className="px-2 py-1 text-[11px] text-danger">{(forget.error as Error).message}</p>
+          ) : null}
+          {reanalyse.error ? (
+            <p className="px-2 py-1 text-[11px] text-danger">{(reanalyse.error as Error).message}</p>
           ) : null}
         </Popover.Content>
       </Popover.Portal>
@@ -198,6 +228,8 @@ function Row({
   now,
   armed,
   pending,
+  analysing,
+  canReanalyse,
   onPick,
   onArm,
   onDisarm,
@@ -208,12 +240,28 @@ function Row({
   now: number;
   armed: boolean;
   pending: boolean;
+  /** This row's re-analysis is running. */
+  analysing: boolean;
+  canReanalyse: boolean;
   onPick: () => void;
   onArm: () => void;
   onDisarm: () => void;
   onForget: (() => void) | null;
 }) {
   const name = nameOf(repo);
+  // A stale row opens only by analysing it again, which needs the operator
+  // server and the repo still on disk. Otherwise it is listed, so nothing
+  // looks deleted, and says why it cannot be opened.
+  const blocked = repo.stale && (!canReanalyse || !repo.exists);
+  const status = analysing
+    ? "analysing…"
+    : !repo.exists
+      ? "missing on disk"
+      : repo.stale
+        ? canReanalyse
+          ? "older format · re-analyse"
+          : "older format"
+        : `analysed ${analysedAgo(repo.generated_at, now)}`;
   return (
     <li className="group flex items-center gap-0.5">
       <button
@@ -221,18 +269,36 @@ function Row({
         data-pick
         aria-current={current ? "true" : undefined}
         onClick={onPick}
+        disabled={blocked || analysing}
+        title={
+          repo.stale
+            ? `Analysed ${analysedAgo(repo.generated_at, now)} by an older version, whose format this one cannot read.` +
+              (blocked ? "" : " Click to analyse it again.")
+            : undefined
+        }
         className={cn(
           "flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-[12px]",
           "outline-none transition-colors hover:bg-line focus-visible:bg-line active:bg-line-strong",
+          "disabled:cursor-not-allowed disabled:hover:bg-transparent",
         )}
       >
         <Check className={cn("size-3.5 shrink-0 text-accent", !current && "invisible")} />
         {/* A repo gone from disk stays pickable -- its graph is in the cache --
-            but reads as lesser, because nothing in it can be opened. */}
-        <span className={cn("truncate", repo.exists ? "text-fg" : "text-muted")}>{name}</span>
+            but reads as lesser, because nothing in it can be opened. A stale
+            one reads as lesser too, until it is analysed again. */}
+        <span className={cn("truncate", repo.exists && !repo.stale ? "text-fg" : "text-muted")}>
+          {name}
+        </span>
         <span className="shrink-0 font-mono text-[11px] text-muted">{commitOf(repo)}</span>
-        <span className="ml-auto shrink-0 pl-2 text-[11px] text-muted">
-          {repo.exists ? `analysed ${analysedAgo(repo.generated_at, now)}` : "missing on disk"}
+        <span
+          className={cn(
+            "ml-auto flex shrink-0 items-center gap-1 pl-2 text-[11px]",
+            repo.stale && !blocked ? "text-accent" : "text-muted",
+          )}
+        >
+          {analysing ? <Loader2 className="size-3 animate-spin" /> : null}
+          {repo.stale && !analysing && !blocked ? <RefreshCw className="size-3" /> : null}
+          {status}
         </span>
       </button>
       {onForget ? (

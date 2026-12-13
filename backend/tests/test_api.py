@@ -151,14 +151,52 @@ def test_a_stale_artifact_can_still_be_forgotten(client: TestClient, isolated_ca
     assert client.delete("/api/repos/old-0123456789ab").json() == ["old-0123456789ab"]
 
 
-def test_a_stale_artifact_is_left_out_of_the_picker_rather_than_breaking_it(
+def test_a_cache_file_with_no_header_is_left_out_of_the_picker_rather_than_breaking_it(
     client: TestClient, analysed: str, isolated_cache: Path
 ):
-    """One old file must not take every other repo off the list with it."""
+    """A file that names no repo is not an analysis, and must not take the list down."""
     (isolated_cache / "old-0123456789ab.json").write_text('{"schema_version": 1}')
     response = client.get("/api/repos")
     assert response.status_code == 200
     assert [row["key"] for row in response.json()] == [analysed]
+
+
+def _age_the_artifact(isolated_cache: Path, key: str) -> None:
+    """Make an analysis this build cannot read: an older schema missing a required field."""
+    target = isolated_cache / f"{key}.json"
+    payload = json.loads(target.read_text())
+    payload["schema_version"] = 5
+    del payload["other_files"]
+    target.write_text(json.dumps(payload))
+
+
+def test_a_stale_analysis_stays_in_the_picker_marked_and_reanalyses_on_request(
+    client: TestClient, analysed: str, isolated_cache: Path, sample_repo: Path
+):
+    """A format change must never look like the analyses were deleted."""
+    _age_the_artifact(isolated_cache, analysed)
+    [row] = client.get("/api/repos").json()
+    assert row["key"] == analysed
+    assert row["stale"] is True
+    assert row["repo_path"] == str(sample_repo.resolve())
+    assert (row["files"], row["edges"]) == (None, None)
+    assert client.get(f"/api/graph/{analysed}").status_code == 409
+
+    response = client.post("/api/analyze", json={"repo_path": row["repo_path"]})
+    assert response.json()["from_cache"] is False
+    assert response.json()["summary"]["stale"] is False
+    [fresh] = client.get("/api/repos").json()
+    assert (fresh["key"], fresh["stale"]) == (analysed, False)
+    assert fresh["files"] > 0
+
+
+def test_the_public_server_lists_a_stale_analysis_too(
+    public: TestClient, analysed: str, isolated_cache: Path
+):
+    _age_the_artifact(isolated_cache, analysed)
+    [row] = public.get("/api/repos").json()
+    assert row["stale"] is True
+    assert str(isolated_cache.parent) not in row["repo_path"]
 
 
 def test_forget_refuses_a_key_that_escapes_the_cache(isolated_cache: Path, tmp_path: Path):

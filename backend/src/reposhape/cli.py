@@ -434,12 +434,13 @@ def repos() -> None:
         return
     for row in rows:
         marker = "" if row.exists else "  (path is gone)"
+        if row.stale:
+            marker += "  (older format: analyze-repo it again)"
         sha = (row.git_sha or "no-git")[:8]
         dirty = "+" if row.dirty else " "
-        print(
-            f"{row.generated_at:%Y-%m-%d %H:%M}  {sha}{dirty}  "
-            f"{row.files:>5} files  {row.repo_path}{marker}"
-        )
+        files = "    ?" if row.files is None else f"{row.files:>5}"
+        when = f"{row.generated_at:%Y-%m-%d %H:%M}"
+        print(f"{when}  {sha}{dirty}  {files} files  {row.repo_path}{marker}")
 
 
 @app.command()

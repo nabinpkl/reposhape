@@ -10,7 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from reposhape.configuration import settings
 from reposhape.models import SCHEMA_VERSION, Analysis, RepoSummary
@@ -82,35 +85,82 @@ def load(repo_path: Path | str) -> Analysis | None:
         return None
 
 
+class _Header(BaseModel):
+    """The fields every artifact has carried since the first schema.
+
+    What the picker reads from an analysis this build cannot read whole, so a
+    format change marks the row stale instead of taking it out of the list.
+    Nothing else is trusted from such a file.
+    """
+
+    repo_path: str
+    repo_name: str
+    git_sha: str | None = None
+    dirty: bool = False
+    generated_at: datetime
+
+
 def summaries() -> list[RepoSummary]:
     root = settings.cache_root
     if not root.is_dir():
         return []
     rows: list[RepoSummary] = []
     for entry in sorted(root.glob("*.json")):
-        # A stale artifact is skipped rather than raised: one old file must not
-        # take the whole picker down, and the next analysis of it replaces it.
-        try:
-            analysis = read(entry)
-        except OSError, ValueError, StaleArtifactError:
-            continue
-        if not _named_for(entry.stem, analysis):
-            continue
-        rows.append(
-            RepoSummary(
-                key=entry.stem,
-                repo_path=analysis.repo_path,
-                repo_name=analysis.repo_name,
-                git_sha=analysis.git_sha,
-                dirty=analysis.dirty,
-                generated_at=analysis.generated_at,
-                files=len(analysis.files),
-                edges=len(analysis.edges),
-                exists=Path(analysis.repo_path).is_dir(),
-            )
-        )
+        row = _summary_of(entry)
+        if row is not None:
+            rows.append(row)
     rows.sort(key=lambda row: row.generated_at, reverse=True)
     return rows
+
+
+def _summary_of(entry: Path) -> RepoSummary | None:
+    """The picker row for one cache file, stale or not.
+
+    None only for a file with no readable header, which is not an analysis at
+    all, or for one cached under a key that is not its repo's (`_named_for`).
+    """
+    try:
+        analysis = read(entry)
+    except OSError:
+        return None
+    except ValueError, StaleArtifactError:
+        try:
+            header = _Header.model_validate_json(entry.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return None
+        if not _named_for(entry.stem, header.repo_path):
+            return None
+        return RepoSummary(
+            key=entry.stem,
+            repo_path=header.repo_path,
+            repo_name=header.repo_name,
+            git_sha=header.git_sha,
+            dirty=header.dirty,
+            generated_at=header.generated_at,
+            files=None,
+            edges=None,
+            exists=Path(header.repo_path).is_dir(),
+            stale=True,
+        )
+    if not _named_for(entry.stem, analysis.repo_path):
+        return None
+    return summary(analysis)
+
+
+def summary(analysis: Analysis) -> RepoSummary:
+    """The picker row for an analysis this build can read."""
+    return RepoSummary(
+        key=repo_key(analysis.repo_path),
+        repo_path=analysis.repo_path,
+        repo_name=analysis.repo_name,
+        git_sha=analysis.git_sha,
+        dirty=analysis.dirty,
+        generated_at=analysis.generated_at,
+        files=len(analysis.files),
+        edges=len(analysis.edges),
+        exists=Path(analysis.repo_path).is_dir(),
+        stale=False,
+    )
 
 
 def find(key: str) -> Analysis | None:
@@ -124,10 +174,10 @@ def find(key: str) -> Analysis | None:
         analysis = read(target)
     except OSError:
         return None
-    return analysis if _named_for(key, analysis) else None
+    return analysis if _named_for(key, analysis.repo_path) else None
 
 
-def _named_for(key: str, analysis: Analysis) -> bool:
+def _named_for(key: str, repo_path: str) -> bool:
     """True when `key` is the one name this artifact's repo is cached under.
 
     One repo, one key. Anything else in the cache directory is not this build's
@@ -135,7 +185,7 @@ def _named_for(key: str, analysis: Analysis) -> bool:
     older version kept beside each repo, which still validate and would
     otherwise list the repo two more times.
     """
-    return key == repo_key(analysis.repo_path)
+    return key == repo_key(repo_path)
 
 
 def version_of(key: str) -> int | None:

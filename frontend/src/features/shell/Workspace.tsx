@@ -111,7 +111,8 @@ export function Workspace() {
   // server lists. It is derived rather than set in an effect, so forgetting
   // (which sets `pickedKey` to null) can never reopen it.
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
-  const onlyRepo = repos.data?.length === 1 ? repos.data[0] : null;
+  // A stale analysis cannot be drawn, so it is never opened unasked.
+  const onlyRepo = repos.data?.length === 1 && !repos.data[0]!.stale ? repos.data[0]! : null;
   const analysisKey =
     pickedKey === undefined ? (requestedRepo ?? onlyRepo?.key ?? null) : pickedKey;
 

@@ -126,20 +126,6 @@ def _public_path(repo_path: str) -> str:
     return path.name
 
 
-def _summary_of(analysis: Analysis) -> RepoSummary:
-    return RepoSummary(
-        key=cache.repo_key(analysis.repo_path),
-        repo_path=analysis.repo_path,
-        repo_name=analysis.repo_name,
-        git_sha=analysis.git_sha,
-        dirty=analysis.dirty,
-        generated_at=analysis.generated_at,
-        files=len(analysis.files),
-        edges=len(analysis.edges),
-        exists=Path(analysis.repo_path).is_dir(),
-    )
-
-
 @reads.get("/api/health")
 def health(request: Request) -> Health:
     """Also the only place the two roots are stated, and they are different roots.
@@ -251,7 +237,7 @@ def run_analysis(request: AnalyzeRequest) -> AnalyzeResponse:
     if existing is not None:
         return AnalyzeResponse(
             key=cache.repo_key(repo),
-            summary=_summary_of(existing),
+            summary=cache.summary(existing),
             stats_duration_ms=existing.stats.duration_ms,
             from_cache=True,
             update=update,
@@ -261,7 +247,7 @@ def run_analysis(request: AnalyzeRequest) -> AnalyzeResponse:
     cache.write(result)
     return AnalyzeResponse(
         key=cache.repo_key(repo),
-        summary=_summary_of(result),
+        summary=cache.summary(result),
         stats_duration_ms=result.stats.duration_ms,
         from_cache=False,
         update=update,

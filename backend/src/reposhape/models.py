@@ -269,7 +269,12 @@ class GraphView(BaseModel):
 
 
 class RepoSummary(BaseModel):
-    """One row in the repo picker. This is the cache's read path."""
+    """One row in the repo picker. This is the cache's read path.
+
+    A row for every analysis in the cache, including one this build can no
+    longer read: hiding it would make a format change look like the analyses
+    were deleted, when they are only waiting to be re-run.
+    """
 
     key: str
     repo_path: str
@@ -277,9 +282,13 @@ class RepoSummary(BaseModel):
     git_sha: str | None
     dirty: bool
     generated_at: datetime
-    files: int
-    edges: int
+    files: int | None = Field(description="Null for a stale analysis, which is not read whole.")
+    edges: int | None = Field(description="Null for a stale analysis, which is not read whole.")
     exists: bool = Field(description="False when the analysed path is gone from disk.")
+    stale: bool = Field(
+        description="True when this build cannot read the analysis (an older format). Its "
+        "graph cannot be opened until the repo is analysed again."
+    )
 
 
 class Health(BaseModel):
