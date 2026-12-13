@@ -5,4 +5,4 @@
 # No extras, on purpose. The LLM backends are extras (anthropic, openai,
 # gemini, ollama, kimi, bedrock), so without them the image holds no model
 # client at all and only the LLM-free half of graphify can run (AGENTS.md).
-graphifyy==0.9.57
+graphifyy==0.9.129

@@ -208,6 +208,13 @@ release-repos: _deploy-config
 # graphify's LLM-free extraction and its page, the symbol graph tab, for every
 # curated repo. A repo past graphify's node limit gets no page; that is
 # reported and the loop moves on, because the other repos' pages still count.
+#
+# Past 5,000 nodes graphify draws one node per community, and that view must
+# itself fit the limit: opencode (148k nodes, 6,597 communities) got no page at
+# the default. 10,000 admits it, drawn by graphify's Canvas renderer rather than
+# a browser-side force layout. Measured 2026-12-13 on graphify 0.9.129.
+graphify_viz_node_limit := "10000"
+
 release-graphify: _deploy-config
     ssh {{deploy_host}} 'set -eu; cd {{deploy_dir}}; \
       set -a; . ops/deployments/hosted.env; set +a; \
@@ -215,6 +222,7 @@ release-graphify: _deploy-config
         echo "== $url"; \
         docker run --rm --memory 6g --memory-swap 6g --security-opt no-new-privileges:true \
           --env-file ops/deployments/hosted.env \
+          -e GRAPHIFY_VIZ_NODE_LIMIT={{graphify_viz_node_limit}} \
           -v reposhape-clones:/data/clones -v reposhape-cache:/data/cache \
           -v "$PWD/ops/link-rules:/etc/reposhape/links:ro" \
           reposhape:"$DEPLOY_RELEASE" reposhape graphify-page "$url" --refresh < /dev/null \

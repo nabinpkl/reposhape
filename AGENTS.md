@@ -94,7 +94,7 @@ extraction, it is an answer, and two runs of it disagree. This tool is also a
 local daily tool with no API budget and no key it is entitled to spend, so an
 LLM call here is a cost nobody asked for.
 
-Verified against graphify 0.9.57's own source, not its help text:
+Verified against graphify 0.9.129's own source, not its help text:
 
 - **`graphify update` is LLM-free.** It routes through `watch._rebuild_code`,
   which clusters with networkx and names each community after its highest-degree
