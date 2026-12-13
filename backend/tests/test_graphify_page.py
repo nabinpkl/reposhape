@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from reposhape import graphify_page
 from reposhape.api import app
+from reposhape.configuration import settings
 from reposhape.graphify_page import GraphifyPageError
 
 
@@ -35,12 +38,67 @@ def test_status_with_extraction_but_no_page_names_the_page(tmp_path: Path):
     assert "graph.html" in reason
 
 
-def test_status_ready_when_the_page_exists(tmp_path: Path):
-    out = tmp_path / "graphify-out"
+def _graph_json(communities: int) -> str:
+    nodes = [{"id": f"n{index}", "community": index % communities} for index in range(50)]
+    return json.dumps({"nodes": nodes, "links": [], "hyperedges": []}, indent=1)
+
+
+def _page(repo: Path, communities: int | None) -> None:
+    out = repo / "graphify-out"
     out.mkdir()
     (out / "graph.html").write_text("<html></html>", encoding="utf-8")
+    if communities is not None:
+        (out / "graph.json").write_text(_graph_json(communities), encoding="utf-8")
+
+
+def test_status_ready_when_the_page_exists(tmp_path: Path):
+    _page(tmp_path, communities=3)
     ready, reason = graphify_page.status_of(tmp_path)
     assert (ready, reason) == (True, None)
+
+
+def test_a_page_past_the_community_limit_is_withheld_with_the_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(settings, "graphify_max_communities", 4)
+    _page(tmp_path, communities=5)
+    ready, reason = graphify_page.status_of(tmp_path)
+    assert ready is False
+    assert reason is not None
+    assert "5 communities" in reason
+    assert "Past 4" in reason
+
+
+def test_a_page_at_the_community_limit_is_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "graphify_max_communities", 5)
+    _page(tmp_path, communities=5)
+    assert graphify_page.status_of(tmp_path) == (True, None)
+
+
+def test_a_page_with_no_graph_json_is_withheld_rather_than_assumed_small(tmp_path: Path):
+    _page(tmp_path, communities=None)
+    ready, reason = graphify_page.status_of(tmp_path)
+    assert ready is False
+    assert reason is not None
+    assert "graph.json" in reason
+
+
+def test_communities_are_counted_across_read_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A key split between two reads is still counted, and only once."""
+    monkeypatch.setattr(graphify_page, "_SCAN_CHUNK", 7)
+    _page(tmp_path, communities=17)
+    assert graphify_page.community_count(tmp_path) == 17
+
+
+def test_a_rewritten_graph_json_is_counted_again(tmp_path: Path):
+    _page(tmp_path, communities=3)
+    assert graphify_page.community_count(tmp_path) == 3
+    artifact = tmp_path / "graphify-out" / "graph.json"
+    artifact.write_text(_graph_json(9), encoding="utf-8")
+    os.utime(artifact, ns=(artifact.stat().st_atime_ns, artifact.stat().st_mtime_ns + 10**9))
+    assert graphify_page.community_count(tmp_path) == 9
 
 
 def test_ensure_without_the_binary_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -97,6 +155,7 @@ def _analysed_with_page(client: TestClient, repo: Path) -> str:
     out = repo / "graphify-out"
     out.mkdir(exist_ok=True)
     (out / "graph.html").write_text("<html>graphify</html>", encoding="utf-8")
+    (out / "graph.json").write_text(_graph_json(3), encoding="utf-8")
     return response.json()["key"]
 
 

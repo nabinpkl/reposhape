@@ -418,6 +418,11 @@ def graphify_page_cmd(
         _stderr(f"error: {error}")
         raise typer.Exit(code=1) from error
     _stderr(f"wrote {page}")
+    reason = graphify_page.withheld(root)
+    if reason is not None:
+        # Written, and kept, but the tab will not show it: say so here, where
+        # the person who built it is looking, not only in a hover.
+        _stderr(f"not shown: {reason}")
 
 
 @app.command()

@@ -116,6 +116,11 @@ class Settings(BaseSettings):
     # and yields nothing but noise.
     max_parse_bytes: int = 1_000_000
 
+    # The most communities a symbol graph page may have and still be shown.
+    # Past graphify's node limit its page draws one dot per community, and past
+    # this many that is a grid with nothing to read in it (graphify_page.withheld).
+    graphify_max_communities: int = 2000
+
     # Cap on what GET /api/file will return, so a generated file cannot wedge
     # the browser. The UI reports the truncation rather than hiding it.
     max_file_view_bytes: int = 400_000

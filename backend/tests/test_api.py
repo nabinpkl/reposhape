@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 
@@ -507,10 +508,49 @@ def test_a_symbol_graph_page_is_sandboxed_however_it_is_opened(
     """A cloned repo can commit graphify-out/graph.html with any script in it."""
     (sample_repo / "graphify-out").mkdir()
     (sample_repo / "graphify-out" / "graph.html").write_text("<script>fetch('/api/repos')</script>")
+    (sample_repo / "graphify-out" / "graph.json").write_text(_graph_json(3))
     response = public.get(f"/api/graphify-page/{analysed}")
     assert response.status_code == 200
     assert response.headers["content-security-policy"] == "sandbox allow-scripts"
     assert response.headers["x-frame-options"] == "SAMEORIGIN"
+
+
+def _graph_json(communities: int) -> str:
+    """graphify's graph.json, cut to what the community count reads."""
+    nodes = [{"id": f"n{index}", "community": index} for index in range(communities)]
+    return json.dumps({"nodes": nodes, "links": []}, indent=1)
+
+
+def test_a_symbol_graph_past_the_community_limit_says_why_even_to_visitors(
+    public: TestClient,
+    sample_repo: Path,
+    analysed: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A grid of one dot per community is withheld, and the reason is not a host path."""
+    monkeypatch.setattr(settings, "graphify_max_communities", 2)
+    (sample_repo / "graphify-out").mkdir()
+    (sample_repo / "graphify-out" / "graph.html").write_text("<html></html>")
+    (sample_repo / "graphify-out" / "graph.json").write_text(_graph_json(3))
+    status = public.get(f"/api/graphify-status/{analysed}").json()
+    assert status["ready"] is False
+    assert "3 communities" in status["reason"]
+    assert str(sample_repo) not in status["reason"]
+    page = public.get(f"/api/graphify-page/{analysed}")
+    assert page.status_code == 404
+    assert "3 communities" in page.json()["detail"]
+
+
+def test_a_symbol_graph_whose_graph_json_links_out_of_the_repo_is_not_read(
+    public: TestClient, sample_repo: Path, analysed: str, tmp_path: Path
+):
+    (sample_repo / "graphify-out").mkdir()
+    (sample_repo / "graphify-out" / "graph.html").write_text("<html></html>")
+    (sample_repo / "graphify-out" / "graph.json").symlink_to(_host_secret(tmp_path))
+    status = public.get(f"/api/graphify-status/{analysed}")
+    assert status.json()["ready"] is False
+    assert public.get(f"/api/graphify-page/{analysed}").status_code == 404
+    assert "HOST-SECRET" not in status.text
 
 
 def test_a_reanalysis_is_not_answered_from_the_old_partition(

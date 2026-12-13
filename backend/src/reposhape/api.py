@@ -362,10 +362,12 @@ def graphify_status(key: str, request: Request) -> GraphifyPageStatus:
 
 
 def _page_status(analysis: Analysis, request: Request) -> GraphifyPageStatus:
-    ready, reason = graphify_page.status_of(Path(analysis.repo_path))
-    if not ready and request.app.state.read_only:
+    repo = Path(analysis.repo_path)
+    ready, reason = graphify_page.status_of(repo)
+    if not ready and request.app.state.read_only and graphify_page.withheld(repo) is None:
         # The operator's remedy names a host path and a command visitors
-        # cannot run, so a read-only server says only that it is absent.
+        # cannot run, so a read-only server says only that it is absent. A page
+        # withheld for its size keeps its reason, which names no path.
         reason = "No symbol graph was built for this repo on this server."
     return GraphifyPageStatus(ready=ready, reason=reason)
 
@@ -381,7 +383,7 @@ def graphify_page_html(key: str, request: Request) -> FileResponse:
     analysis = _require(key)
     repo = Path(analysis.repo_path)
     page = graphify_page.page_path(repo)
-    if not graphify_page.has_page(repo):
+    if not graphify_page.has_page(repo) or graphify_page.withheld(repo) is not None:
         reason = _page_status(analysis, request).reason
         raise HTTPException(status_code=404, detail=reason or "no graphify page here")
     return FileResponse(page, media_type="text/html")
